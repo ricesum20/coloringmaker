@@ -1,0 +1,5 @@
+{
+  "name": "coloringmaker",
+  "description": "주제를 입력하면 아이들을 위한 컬러링 도안과 설명이 포함된 학습지를 생성하는 애플리케이션입니다.",
+  "requestFramePermissions": []
+}
