@@ -1,6 +1,6 @@
 import React, { useState, useCallback, ChangeEvent, useEffect } from 'react';
-import { generateDescription, generateColoringImage, describeImageForColoring } from './services/geminiService';
-import { AppStep, Worksheet } from './types';
+import { generateDescription, generateColoringImage, describeImageForColoring } from './services/aiService';
+import { AppStep, Worksheet, ApiConfig } from './types';
 import { LoadingSpinner, DownloadIcon, RegenerateIcon, CheckIcon, CreateIcon, PlusIcon, UploadIcon, TrashIcon } from './components/Icons';
 
 // Type assertion for jsPDF and html2canvas from window object
@@ -15,7 +15,24 @@ interface ReferenceImage {
 }
 
 const App: React.FC = () => {
-    const [step, setStep] = useState<AppStep>(AppStep.THEME_INPUT);
+    const [step, setStep] = useState<AppStep>(AppStep.API_CONFIGURATION);
+    const [apiConfig, setApiConfig] = useState<ApiConfig>(() => {
+        // Load from localStorage if available
+        const saved = localStorage.getItem('coloringmaker-api-config');
+        if (saved) {
+            try {
+                return JSON.parse(saved);
+            } catch (e) {
+                console.error('Failed to parse saved API config');
+            }
+        }
+        return {
+            textApiType: 'claude',
+            textApiKey: '',
+            imageApiType: 'openai',
+            imageApiKey: ''
+        };
+    });
 
     // State for the current worksheet being created
     const [rawThemeInput, setRawThemeInput] = useState<string>('');
@@ -49,6 +66,18 @@ const App: React.FC = () => {
         }
     }, [step, worksheets, selectedWorksheetId]);
 
+    // Save API config to localStorage whenever it changes
+    useEffect(() => {
+        localStorage.setItem('coloringmaker-api-config', JSON.stringify(apiConfig));
+    }, [apiConfig]);
+
+    // Skip API configuration if keys are already saved
+    useEffect(() => {
+        if (step === AppStep.API_CONFIGURATION && apiConfig.textApiKey && apiConfig.imageApiKey) {
+            setStep(AppStep.THEME_INPUT);
+        }
+    }, [step, apiConfig]);
+
 
     const processTheme = useCallback(async (index: number, themes: string[]) => {
         if (index >= themes.length) {
@@ -70,7 +99,7 @@ const App: React.FC = () => {
         setStep(AppStep.DESCRIPTION_EDIT); // Visually indicate loading for description
         
         try {
-            const generatedDesc = await generateDescription(currentTheme);
+            const generatedDesc = await generateDescription(currentTheme, apiConfig);
             setDescription(generatedDesc);
         } catch (e) {
             setError(`'${currentTheme}' 주제의 설명 생성에 실패했습니다. 다시 시도해주세요.`);
@@ -119,14 +148,14 @@ const App: React.FC = () => {
         try {
             if (regenerationMode === 'upload' && referenceImage) {
                 setIsDescribing(true);
-                const imageDescription = await describeImageForColoring(referenceImage);
+                const imageDescription = await describeImageForColoring(referenceImage, apiConfig);
                 finalPrompt = imageDescription;
                 setIsDescribing(false);
             } else {
                 finalPrompt = regenerationPrompt;
             }
 
-            const generatedImageUrl = await generateColoringImage(theme, description, finalPrompt);
+            const generatedImageUrl = await generateColoringImage(theme, description, apiConfig, finalPrompt);
             setImageUrl(generatedImageUrl);
 
             // Clear prompts after use
@@ -241,11 +270,119 @@ const App: React.FC = () => {
         const progressIndicator = totalThemes > 1 ? `(${currentThemeNum}/${totalThemes})` : '';
 
         switch (step) {
+            case AppStep.API_CONFIGURATION:
+                return (
+                    <div className="w-full max-w-2xl">
+                        <h2 className="text-xl sm:text-2xl font-bold text-center mb-4 text-gray-700">API 설정</h2>
+                        <p className="text-center text-gray-500 mb-6 text-sm sm:text-base">텍스트 생성과 이미지 생성을 위한 API를 설정해주세요.</p>
+
+                        <div className="bg-white p-4 sm:p-6 rounded-lg shadow-lg space-y-6">
+                            {/* Text API Configuration */}
+                            <div>
+                                <h3 className="text-lg font-semibold mb-3 text-gray-800">텍스트 생성 API</h3>
+                                <div className="space-y-3">
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-2">API 선택</label>
+                                        <select
+                                            value={apiConfig.textApiType}
+                                            onChange={(e) => setApiConfig(prev => ({...prev, textApiType: e.target.value as 'claude' | 'openai'}))}
+                                            className="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                        >
+                                            <option value="claude">Claude (Anthropic)</option>
+                                            <option value="openai">GPT (OpenAI)</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-2">API 키</label>
+                                        <input
+                                            type="password"
+                                            value={apiConfig.textApiKey}
+                                            onChange={(e) => setApiConfig(prev => ({...prev, textApiKey: e.target.value}))}
+                                            placeholder={apiConfig.textApiType === 'claude' ? 'Claude API 키 입력' : 'OpenAI API 키 입력'}
+                                            className="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                        />
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Image API Configuration */}
+                            <div>
+                                <h3 className="text-lg font-semibold mb-3 text-gray-800">이미지 생성 API</h3>
+                                <div className="space-y-3">
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-2">API 선택</label>
+                                        <select
+                                            value={apiConfig.imageApiType}
+                                            onChange={(e) => setApiConfig(prev => ({...prev, imageApiType: e.target.value as 'openai' | 'stability' | 'replicate'}))}
+                                            className="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                        >
+                                            <option value="openai">DALL-E (OpenAI)</option>
+                                            <option value="stability">Stable Diffusion (Stability AI)</option>
+                                            <option value="replicate">Replicate (개발 예정)</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-2">API 키</label>
+                                        <input
+                                            type="password"
+                                            value={apiConfig.imageApiKey}
+                                            onChange={(e) => setApiConfig(prev => ({...prev, imageApiKey: e.target.value}))}
+                                            placeholder={
+                                                apiConfig.imageApiType === 'openai' ? 'OpenAI API 키 입력' :
+                                                apiConfig.imageApiType === 'stability' ? 'Stability AI API 키 입력' :
+                                                'Replicate API 키 입력'
+                                            }
+                                            className="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                        />
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="bg-blue-50 p-4 rounded-lg">
+                                <p className="text-sm text-blue-800">
+                                    <strong>안내:</strong> API 키는 브라우저에만 저장되며 서버로 전송되지 않습니다.
+                                    각 API 제공업체에서 발급받은 키를 입력해주세요.
+                                </p>
+                            </div>
+
+                            <div className="flex flex-col sm:flex-row gap-3">
+                                <button
+                                    onClick={() => {
+                                        setApiConfig({
+                                            textApiType: 'claude',
+                                            textApiKey: '',
+                                            imageApiType: 'openai',
+                                            imageApiKey: ''
+                                        });
+                                    }}
+                                    className="px-4 py-2 bg-gray-500 text-white rounded-lg hover:bg-gray-600 transition text-sm"
+                                >
+                                    설정 초기화
+                                </button>
+                                <button
+                                    onClick={() => setStep(AppStep.THEME_INPUT)}
+                                    disabled={!apiConfig.textApiKey || !apiConfig.imageApiKey}
+                                    className="flex-1 px-6 py-3 bg-blue-600 text-white font-semibold rounded-lg shadow-md hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed transition"
+                                >
+                                    설정 완료 및 시작하기
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                );
             case AppStep.THEME_INPUT:
                 return (
-                    <div className="w-full max-w-lg">
-                        <h2 className="text-2xl font-bold text-center mb-4 text-gray-700">1. 주제 입력</h2>
-                        <p className="text-center text-gray-500 mb-6">학습지 주제를 한 줄에 하나씩 입력해주세요.</p>
+                    <div className="w-full max-w-lg px-4">
+                        <div className="flex flex-col sm:flex-row items-center justify-between mb-4">
+                            <h2 className="text-xl sm:text-2xl font-bold text-gray-700">1. 주제 입력</h2>
+                            <button
+                                onClick={() => setStep(AppStep.API_CONFIGURATION)}
+                                className="mt-2 sm:mt-0 px-3 py-1 text-sm bg-gray-200 text-gray-600 rounded-lg hover:bg-gray-300 transition"
+                            >
+                                API 설정 변경
+                            </button>
+                        </div>
+                        <p className="text-center text-gray-500 mb-6 text-sm sm:text-base">학습지 주제를 한 줄에 하나씩 입력해주세요.</p>
                         <div className="flex flex-col gap-4">
                             <textarea
                                 value={rawThemeInput}
@@ -364,16 +501,16 @@ const App: React.FC = () => {
                 );
             case AppStep.WORKSHEET_PREVIEW:
                  return (
-                    <div className="w-full max-w-7xl mx-auto flex flex-col lg:flex-row gap-8">
-                        <div className="flex-1 bg-gray-200 p-4 rounded-lg">
-                             <h2 className="text-2xl font-bold text-center mb-4 text-gray-700">3. 활동지 미리보기 및 조정</h2>
-                            <p className="text-center text-gray-500 mb-6">활동지를 클릭하여 선택한 뒤, 개별 레이아웃을 조정하고 다운로드하세요.</p>
-                            <div className="h-[70vh] overflow-y-auto flex flex-wrap justify-center gap-4 p-4 bg-gray-800/10 rounded-md">
+                    <div className="w-full max-w-7xl mx-auto flex flex-col lg:flex-row gap-4 lg:gap-8 px-2 sm:px-4">
+                        <div className="flex-1 bg-gray-200 p-2 sm:p-4 rounded-lg">
+                             <h2 className="text-lg sm:text-xl lg:text-2xl font-bold text-center mb-4 text-gray-700">3. 활동지 미리보기 및 조정</h2>
+                            <p className="text-center text-gray-500 mb-4 sm:mb-6 text-sm sm:text-base">활동지를 클릭하여 선택한 뒤, 개별 레이아웃을 조정하고 다운로드하세요.</p>
+                            <div className="h-[50vh] sm:h-[60vh] lg:h-[70vh] overflow-y-auto flex flex-wrap justify-center gap-2 sm:gap-4 p-2 sm:p-4 bg-gray-800/10 rounded-md">
                                 {worksheets.map(ws => (
-                                    <div 
-                                        key={ws.id} 
+                                    <div
+                                        key={ws.id}
                                         className={`worksheet-preview-instance w-[210mm] h-[297mm] bg-white shadow-lg p-8 flex flex-col origin-top cursor-pointer border-4 transition-all ${selectedWorksheetId === ws.id ? 'border-blue-500' : 'border-transparent'}`}
-                                        style={{transform: 'scale(0.3)', transformOrigin: 'top center'}}
+                                        style={{transform: 'scale(0.2) scale(0.25)', transformOrigin: 'top center'}}
                                         onClick={() => setSelectedWorksheetId(ws.id)}
                                     >
                                         <div className="flex-shrink-0" style={{ height: `${ws.imageHeight}%`}}>
@@ -425,13 +562,25 @@ const App: React.FC = () => {
     };
 
     return (
-        <div className="min-h-screen bg-gray-50 flex flex-col items-center justify-center p-4 sm:p-6 lg:p-8 font-sans">
-            <div className="text-center mb-10">
-                <h1 className="text-4xl sm:text-5xl font-extrabold text-gray-800">주제 컬러링 & 설명 학습지 생성기</h1>
-                <p className="mt-3 text-lg text-gray-600 max-w-2xl mx-auto">아이들의 상상력을 자극하는 맞춤형 학습지를 손쉽게 만들어보세요.</p>
+        <div className="min-h-screen bg-gray-50 flex flex-col items-center justify-start sm:justify-center p-2 sm:p-4 lg:p-8 font-sans">
+            <div className="text-center mb-6 sm:mb-10 w-full">
+                <h1 className="text-2xl sm:text-3xl lg:text-4xl xl:text-5xl font-extrabold text-gray-800 leading-tight">
+                    주제 컬러링 & 설명<br className="sm:hidden"/> 학습지 생성기
+                </h1>
+                <p className="mt-2 sm:mt-3 text-sm sm:text-base lg:text-lg text-gray-600 max-w-2xl mx-auto px-4">
+                    아이들의 상상력을 자극하는 맞춤형 학습지를 손쉽게 만들어보세요.
+                </p>
             </div>
             <div className="w-full flex items-center justify-center">
-                {error && <div className="fixed top-5 bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded-lg shadow-md z-50" role="alert" onClick={()=>setError(null)}>{error}</div>}
+                {error && (
+                    <div
+                        className="fixed top-2 sm:top-5 left-2 right-2 sm:left-auto sm:right-auto sm:max-w-md bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded-lg shadow-md z-50 text-center cursor-pointer"
+                        role="alert"
+                        onClick={()=>setError(null)}
+                    >
+                        {error}
+                    </div>
+                )}
                 {renderStep()}
             </div>
         </div>
